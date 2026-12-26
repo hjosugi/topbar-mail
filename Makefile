@@ -2,7 +2,7 @@ UUID := topbar-mail@hjosugi.github.io
 DEST := $(HOME)/.local/share/gnome-shell/extensions/$(UUID)
 
 test:
-	node --test
+	node --test test/*.test.mjs
 
 pack:
 	mkdir -p dist

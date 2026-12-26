@@ -34,7 +34,7 @@ GNOME Online Accounts が持つ OAuth トークンで Gmail の Atom フィー�
 
 ```sh
 make test      # フィードの解析
-test/shell.sh  # ヘッドレスの GNOME Shell で読み込み
+test/shell.sh  # ヘッドレスの GNOME Shell と偽のアカウントで表示と通知 (gjs が必要)
 ```
 
 ## ライセンス

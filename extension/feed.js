@@ -1,6 +1,6 @@
 // Gmail Atom feed parser. No GNOME imports, so node can test it.
 
-const ENTITIES = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'"};
+const ENTITIES = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' '};
 
 export function decode(text) {
     return text.replace(/&(#x?[0-9a-f]+|\w+);/gi, (whole, name) => {
@@ -25,6 +25,7 @@ export function parseFeed(xml) {
         subject: text(entry, 'title'),
         from: text(entry, 'name') || text(entry, 'email'),
         date: text(entry, 'issued'),
+        summary: text(entry, 'summary'),
         link: decode(entry.match(/<link[^>]*\shref="([^"]*)"/)?.[1] ?? ''),
     }));
     const count = Number(text(xml, 'fullcount'));

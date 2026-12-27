@@ -12,7 +12,7 @@ test('reads count and entries', () => {
     const {count, messages} = parseFeed(XML);
     assert.equal(count, 42);
     assert.deepEqual(messages, [{
-        id: 'tag:1', subject: 'A & B あ', from: 'GitHub', date: '2026-12-26T06:54:00Z',
+        id: 'tag:1', subject: 'A & B あ', from: 'GitHub', date: '2026-12-26T06:54:00Z', summary: 's',
         link: 'https://mail.google.com/mail?account_id=x&message_id=1',
     }]);
 });

@@ -60,9 +60,11 @@ async function connectImap({host, starttls, acceptErrors}, cancellable) {
     const io = {
         async startTls() {
             const tls = Gio.TlsClientConnection.new(stream, Gio.NetworkAddress.parse(host, port));
-            // Set in Online Accounts by the person who added the account.
+            // Set in Online Accounts by the person who added the account. The
+            // accept-certificate signal can come from another thread, where GJS
+            // blocks the handler and the certificate is refused.
             if (acceptErrors)
-                tls.connect('accept-certificate', () => true);
+                tls.validation_flags = Gio.TlsCertificateFlags.NO_FLAGS;
             await handshake(tls, cancellable);
             use(tls);
         },

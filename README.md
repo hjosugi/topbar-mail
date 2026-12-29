@@ -50,6 +50,7 @@ GNOME Online Accounts が持つ OAuth トークン (Google、Microsoft 365) か�
 ```sh
 make test      # 解析、認証コードの判定、IMAP のやりとり
 test/shell.sh  # ヘッドレスの GNOME Shell と偽のアカウントで表示、通知、コピー (gjs と openssl が必要)
+test/dovecot.sh # 本物の IMAP サーバー (Dovecot) とオンラインアカウントのデーモンで IMAP を確認
 make check     # このセッションの実アカウントを読み、件数だけを表示 (gjs が必要)
 ```
 
@@ -58,6 +59,15 @@ NixOS では gjs に libsoup の typelib の場所を渡します。
 ```sh
 export GI_TYPELIB_PATH="$(nix build --no-link --print-out-paths nixpkgs#libsoup_3.out)/lib/girepository-1.0:$GI_TYPELIB_PATH"
 nix shell nixpkgs#gjs nixpkgs#openssl -c make check
+```
+
+`test/dovecot.sh` は一時フォルダと専用の D-Bus の中で動き、ふだんのアカウントには触れません。NixOS では
+libsecret の typelib と goa-daemon の場所も渡します。
+
+```sh
+export GI_TYPELIB_PATH="$(nix build --no-link --print-out-paths nixpkgs#libsecret.out)/lib/girepository-1.0:$GI_TYPELIB_PATH"
+export GOA_DAEMON="$(nix build --no-link --print-out-paths nixpkgs#gnome-online-accounts.out)/libexec/goa-daemon"
+nix shell nixpkgs#{gjs,openssl,dovecot,gnome-keyring} -c test/dovecot.sh
 ```
 
 ## ライセンス

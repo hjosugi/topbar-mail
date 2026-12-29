@@ -32,20 +32,25 @@ const objects = {
     // The certificate is self-signed, so this account must not log in.
     [`${GOA_PATH}/Accounts/a8`]: imap('strict@example.com', port + 1, false, false),
 };
-const manager = Gio.DBusExportedObject.wrapJSObject(`<node><interface name="org.freedesktop.DBus.ObjectManager">
+// Exported objects vanish from the bus once collected, so they are kept here.
+const exported = globalThis.exported = [];
+function serve(xml, methods, path) {
+    const object = Gio.DBusExportedObject.wrapJSObject(xml, methods);
+    object.export(Gio.DBus.session, path);
+    exported.push(object);
+}
+serve(`<node><interface name="org.freedesktop.DBus.ObjectManager">
 <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method></interface></node>`,
-{GetManagedObjects: () => objects});
-manager.export(Gio.DBus.session, GOA_PATH);
+{GetManagedObjects: () => objects}, GOA_PATH);
 for (const name of ['a1', 'a2', 'a5']) {
-    Gio.DBusExportedObject.wrapJSObject(`<node><interface name="${GOA}.OAuth2Based">
+    serve(`<node><interface name="${GOA}.OAuth2Based">
 <method name="GetAccessToken"><arg type="s" direction="out"/><arg type="i" direction="out"/></method></interface></node>`,
-    {GetAccessToken: () => [name, 3600]}).export(Gio.DBus.session, `${GOA_PATH}/Accounts/${name}`);
+    {GetAccessToken: () => [name, 3600]}, `${GOA_PATH}/Accounts/${name}`);
 }
 for (const name of ['a6', 'a7', 'a8']) {
-    Gio.DBusExportedObject.wrapJSObject(`<node><interface name="${GOA}.PasswordBased">
+    serve(`<node><interface name="${GOA}.PasswordBased">
 <method name="GetPassword"><arg type="s" direction="in"/><arg type="s" direction="out"/></method></interface></node>`,
-    {GetPassword: id => (id === 'imap-password' ? 'se"cret' : '')})
-        .export(Gio.DBus.session, `${GOA_PATH}/Accounts/${name}`);
+    {GetPassword: id => (id === 'imap-password' ? 'se"cret' : '')}, `${GOA_PATH}/Accounts/${name}`);
 }
 
 // Each service has one new message from its second check on.

@@ -11,6 +11,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {MailClient} from './accounts.js';
+import {badge} from './badge.js';
 import {findCode} from './code.js';
 
 const INTERVAL_SECONDS = 60;
@@ -131,7 +132,7 @@ class Indicator extends PanelMenu.Button {
     _render(results) {
         const total = results.reduce((sum, r) => sum + (r.count ?? 0), 0);
         const failed = results.some(r => r.error);
-        this._count.text = `${total || ''}${failed ? ' !' : ''}`;
+        this._count.text = badge(total, failed);
         this.menu.removeAll();
 
         for (const {address, count, messages, inbox, error} of results) {

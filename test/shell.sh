@@ -24,6 +24,8 @@ printf '[Desktop Entry]\nType=Application\nName=Fake Mail\nExec=touch %s\nCatego
 printf '[Default Applications]\nx-scheme-handler/mailto=fake-mail.desktop\n' >"$tmp/config/mimeapps.list"
 cat >"$tmp/run.sh" <<'INNER'
 gsettings set org.gnome.shell enabled-extensions "['$UUID']"
+# The welcome dialog would take the clicks.
+gsettings set org.gnome.shell welcome-dialog-last-shown-version 999
 gjs -m "$REPO/test/fake.js" "$PORT" "$CERT" "$KEY" & fake=$!
 sleep 1
 gnome-shell --headless --wayland --unsafe-mode --virtual-monitor 1280x720 >"$LOG" 2>&1 & shell=$!
@@ -43,26 +45,58 @@ eval_js "(() => { globalThis.titles = []; const add = Main.messageTray.add.bind(
 eval_js "Main.panel.statusArea['$UUID']._refresh()" >/dev/null
 sleep 3
 state=$(eval_js "(() => { const i = Main.panel.statusArea['$UUID'];
-  return [i._count.text, ...i.menu._getMenuItems().map(m => m.label?.text ?? ''),
+  return [i._count.text, ...i.menu._getMenuItems().flatMap(m => m._getMenuItems?.() ?? [m]).map(m => m.label?.text ?? ''),
     'notified:' + globalThis.titles.join()].join('|'); })()")
 echo "$state"
 # The copy item puts the code on the clipboard.
-eval_js "(() => { Main.panel.statusArea['$UUID'].menu._getMenuItems()
+eval_js "(() => { Main.panel.statusArea['$UUID'].menu._getMenuItems().flatMap(m => m._getMenuItems?.() ?? [m])
   .find(m => m.label?.text === '認証コード 246810 をコピー').activate(null);
   imports.gi.St.Clipboard.get_default().get_text(imports.gi.St.ClipboardType.CLIPBOARD,
     (_c, text) => (globalThis.copied = text)); })()" >/dev/null
 sleep 1
 copied=$(eval_js "'copied:' + globalThis.copied")
-eval_js "Main.panel.statusArea['$UUID'].menu._getMenuItems()
+eval_js "Main.panel.statusArea['$UUID'].menu._getMenuItems().flatMap(m => m._getMenuItems?.() ?? [m])
   .find(m => m.label?.text === 'メールアプリを開く').activate(null)" >/dev/null
 sleep 2
 [ -e "$MARK" ] && copied="$copied|mail program opened"
 echo "$copied"
 state="$state|$copied"
+# Checking now keeps the menu open and shows its progress; other items close it.
+click() {
+    eval_js "(() => { const {Clutter, GLib} = imports.gi;
+      const item = Main.panel.statusArea['$UUID'].menu._getMenuItems().find(m => m.label?.text.startsWith('$1'));
+      const [x, y] = item.get_transformed_position(), [w, h] = item.get_transformed_size();
+      const now = () => GLib.get_monotonic_time();
+      pointer.notify_absolute_motion(now(), x + w / 2, y + h / 2);
+      pointer.notify_button(now(), Clutter.BUTTON_PRIMARY, Clutter.ButtonState.PRESSED);
+      pointer.notify_button(now(), Clutter.BUTTON_PRIMARY, Clutter.ButtonState.RELEASED);
+      return y + h <= global.stage.height ? 'on screen' : 'off screen'; })()"
+}
+# The barriers of the hot corner hold the pointer back once, so it leaves the
+# corner before the menu opens.
+eval_js "(() => { const {Clutter, GLib} = imports.gi;
+  globalThis.pointer = Clutter.get_default_backend().get_default_seat()
+    .create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+  for (let i = 0; i < 2; i++) pointer.notify_absolute_motion(GLib.get_monotonic_time(), 300, 300); })()" >/dev/null
+sleep 1
+eval_js "Main.panel.statusArea['$UUID'].menu.open()" >/dev/null
+sleep 2
+eval_js "(() => { globalThis.labels = []; const {label} = Main.panel.statusArea['$UUID']._checkItem;
+  label.connect('notify::text', () => labels.push(label.text)); })()" >/dev/null
+checking=$(click 今すぐ確認)
+sleep 3
+checking="$checking|$(eval_js "(() => { const i = Main.panel.statusArea['$UUID'];
+  return ['clicked:' + labels.join(), 'open:' + i.menu.isOpen, 'focus:' + i._checkItem.has_key_focus(),
+    'count after click:' + i._count.text].join('|'); })()")"
+click アカウントを追加・管理 >/dev/null
+sleep 1
+checking="$checking|$(eval_js "'after other item:' + Main.panel.statusArea['$UUID'].menu.isOpen")"
+echo "$checking"
+state="$state|$checking"
 eval_js "Main.extensionManager.disableExtension('$UUID')" >/dev/null
 sleep 1
 rc=0
-for want in '13 !' 'one@example.com　未読 2' 'Subject 1' 'two@example.com　取得できません' 'HTTP 401' \
+for want in '13 !' 'on screen' 'clicked:確認中…,今すぐ確認（最終確認 ' 'open:true' 'focus:true' 'count after click:13 !' 'after other item:false' 'one@example.com　未読 2' 'Subject 1' 'two@example.com　取得できません' 'HTTP 401' \
     'ms@example.com　未読 7' 'Graph 1' '認証コード 246810 をコピー' 'copied:246810' \
     'tls@example.com　未読 2' 'starttls@example.com　未読 2' 'IMAP 件名 1' '認証コード 135790 をコピー' \
     'strict@example.com　取得できません' 'メールアプリを開く' 'mail program opened' 'notified:Subject 2,Graph 2,IMAP 件名 2,IMAP 件名 2'; do

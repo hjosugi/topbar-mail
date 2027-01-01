@@ -20,7 +20,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - run: cd extension && zip ../topbar-mail@hjosugi.github.io.shell-extension.zip *
+      - run: cd extension && zip -r ../topbar-mail@hjosugi.github.io.shell-extension.zip *
       # A tag with a suffix (v0.1.1-alpha.1) is a prerelease, never "latest".
       - run: |
           flags=()

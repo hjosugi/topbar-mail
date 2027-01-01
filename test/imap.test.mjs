@@ -7,7 +7,7 @@ const literal = text => `{${encoder.encode(text).length}}\r\n${text}`;
 const fetched = uid => `* ${uid} FETCH (UID ${uid} INTERNALDATE " 7-Dec-2026 10:00:00 +0900" ` +
     `BODY[HEADER.FIELDS (FROM SUBJECT CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] ` +
     `${literal(`From: =?utf-8?B?5bGx55Sw?= <y@example.com>\r\nSubject: 件名 ${uid}\r\n\r\n`)} ` +
-    `BODY[TEXT]<0> ${uid === 2 ? '"short \\"quoted\\""' : literal(`body ${uid}\r\n)\r\n`)})\r\n`;
+    `BODY[TEXT]<0> ${uid === 2 ? '"Your code is 123456 \\"quoted\\""' : literal(`body ${uid}\r\n)\r\n`)})\r\n`;
 
 // Answers each command the way a server would.
 function server({unread = [3, 10, 2], login = 'OK', greeting = '* OK ready'} = {}) {
@@ -67,7 +67,7 @@ test('reads the unread count and the newest messages', async () => {
     assert.deepEqual(messages.map(m => m.order), [10, 3]);
     assert.deepEqual(messages[0], {
         id: '7:10', order: 10, from: '山田', subject: '件名 10', date: '2026-12-07T10:00:00+09:00',
-        summary: 'body 10 )', url: null,
+        code: null, url: null,
     });
     assert.equal(log[0], 'LOGIN "me@example.com" "p\\"a\\\\ss"');
     assert.ok(log.includes('EXAMINE INBOX'), 'read only');
@@ -77,7 +77,8 @@ test('reads the unread count and the newest messages', async () => {
 test('downloads only new messages', async () => {
     const cache = new Map();
     await checkInbox(server({unread: [2, 3]}).io, account, {limit: 5, cache});
-    assert.equal(cache.get('7:2').summary, 'short "quoted"');
+    assert.equal(cache.get('7:2').code, '123456');
+    assert.ok(!('summary' in cache.get('7:2')));
     const {io, log} = server({unread: [3, 4]});
     const {messages} = await checkInbox(io, account, {limit: 5, cache});
     assert.deepEqual(messages.map(m => m.order), [4, 3]);
@@ -104,4 +105,14 @@ test('reports a refused login without the password', async () => {
     await assert.rejects(checkInbox(server({greeting: '* BYE busy'}).io, account, {limit: 1, cache: new Map()}));
     await assert.rejects(checkInbox(server().io, {...account, password: 'a\r\nA9 DELETE INBOX'},
         {limit: 1, cache: new Map()}));
+});
+
+test('counts a large unordered SEARCH but fetches and caches only the newest five', async () => {
+    const unread = Array.from({length: 5000}, (_, i) => i * 2971 % 5000 + 1);
+    const {io} = server({unread});
+    const cache = new Map();
+    const {count, messages} = await checkInbox(io, account, {limit: 5, cache});
+    assert.equal(count, 5000);
+    assert.deepEqual(messages.map(m => m.order), [5000, 4999, 4998, 4997, 4996]);
+    assert.equal(cache.size, 5);
 });

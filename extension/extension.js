@@ -3,6 +3,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
@@ -15,7 +16,6 @@ import {MailClient} from './accounts.js';
 import {badge} from './badge.js';
 import {findCode} from './code.js';
 
-const INTERVAL_SECONDS = 60;
 const PER_ACCOUNT = 5;
 
 function open(url) {
@@ -39,7 +39,7 @@ function when(iso) {
 
 const Indicator = GObject.registerClass(
 class Indicator extends PanelMenu.Button {
-    _init() {
+    _init(extension) {
         super._init(0.5, 'Topbar Mail');
         const box = new St.BoxLayout();
         box.add_child(new St.Icon({icon_name: 'mail-unread-symbolic', style_class: 'system-status-icon'}));
@@ -49,13 +49,22 @@ class Indicator extends PanelMenu.Button {
 
         this._cancellable = new Gio.Cancellable();
         this._client = new MailClient();
+        this._settings = extension.getSettings();
+        this._results = [];
         this._seen = new Map(); // account path -> {ids, top}
         this._source = null;
         this._busy = false;
         this._checked = null; // time of the last check that reached an account
 
-        // Only the accounts are rebuilt, so the items below keep their focus.
-        // They scroll when the screen is too low, so those items stay in reach.
+        // Keep actions above the scrolling area even with a very long mail list.
+        this.menu.addAction('設定', () => extension.openPreferences());
+        this._accountItem = this.menu.addAction('アカウントを追加・管理', () => this._openAccounts());
+        this._checkItem = new PopupMenu.PopupMenuItem('今すぐ確認');
+        // No activate signal: keep the menu open to show progress.
+        this._checkItem.activate = () => this._refresh();
+        this.menu.addMenuItem(this._checkItem);
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
         this._accounts = new PopupMenu.PopupMenuSection();
         const scroll = new St.ScrollView({overlay_scrollbars: true, child: this._accounts.box});
         scroll._delegate = this._accounts;
@@ -65,24 +74,30 @@ class Indicator extends PanelMenu.Button {
                 ensureActorVisibleInScrollView(scroll, item);
         });
         this.menu.addMenuItem(this._accounts);
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        this._item('アカウントを追加・管理', () => this._openAccounts(), this.menu);
-        this._checkItem = new PopupMenu.PopupMenuItem('今すぐ確認');
-        // The menu closes on the 'activate' signal, so none is sent: it stays
-        // open and shows the result.
-        this._checkItem.activate = () => this._refresh();
-        this.menu.addMenuItem(this._checkItem);
-
         this.menu.connect('open-state-changed', (_menu, isOpen) => {
-            if (isOpen)
+            if (isOpen) {
+                this._render();
                 this._refresh();
+            }
         });
-        this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, INTERVAL_SECONDS, () => {
+        this.menu.connect('menu-closed', () => this._accounts.removeAll());
+        this._settings.connectObject(
+            'changed::interval-minutes', () => this._schedule(),
+            'changed::show-count', () => this._updateCount(),
+            'changed::notification-mode', () => this._source?.destroy(),
+            'changed::notification-detail', () => this._source?.destroy(), this);
+        this._schedule();
+        this._refresh();
+    }
+
+    _schedule() {
+        if (this._timer)
+            GLib.Source.remove(this._timer);
+        const seconds = this._settings.get_int('interval-minutes') * 60;
+        this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, seconds, () => {
             this._refresh();
             return GLib.SOURCE_CONTINUE;
         });
-        this._render([]);
-        this._refresh();
     }
 
     async _refresh() {
@@ -102,10 +117,23 @@ class Indicator extends PanelMenu.Button {
             }));
             if (cancellable.is_cancelled())
                 return;
+            const paths = new Set(accounts.map(a => a.path));
+            for (const path of this._seen.keys()) {
+                if (!paths.has(path))
+                    this._seen.delete(path);
+            }
             results.forEach(result => this._announce(result));
             if (results.some(r => !r.error))
                 this._checked = GLib.DateTime.new_now_local().format('%H:%M');
-            this._render(results);
+            // Keep only the fields needed for the next menu opening.
+            this._results = results.map(({address, count, messages, inbox, error}) => ({
+                address, count, inbox, error,
+                messages: messages?.slice(0, PER_ACCOUNT).map(({date, from, subject, url, summary, code}) =>
+                    ({date, from, subject, url, code: code === undefined ? findCode(subject, summary) : code})),
+            }));
+            this._updateCount();
+            if (this.menu.isOpen)
+                this._render();
         } catch (error) {
             if (!cancellable.is_cancelled())
                 logError(error, 'topbar-mail');
@@ -132,8 +160,10 @@ class Indicator extends PanelMenu.Button {
             ids: new Set(messages.map(m => m.id)),
             top: Math.max(seen?.top ?? 0, ...messages.map(m => m.order ?? 0)),
         });
-        if (!seen)
+        const mode = this._settings.get_uint('notification-mode');
+        if (!seen || mode === 0)
             return;
+        const detail = this._settings.get_uint('notification-detail');
         for (const mail of messages.filter(m => !seen.ids.has(m.id) && !(m.order < seen.top)).reverse()) {
             if (!this._source) {
                 this._source = new MessageTray.Source({title: 'メール', iconName: 'mail-unread-symbolic'});
@@ -142,8 +172,9 @@ class Indicator extends PanelMenu.Button {
             }
             const notification = new MessageTray.Notification({
                 source: this._source,
-                title: mail.subject || '(件名なし)',
-                body: `${mail.from} → ${address}`,
+                title: detail === 2 ? mail.subject || '(件名なし)' : '新着メールがあります',
+                body: detail === 2 ? `${mail.from} → ${address}` : detail === 1 ? mail.from : '',
+                urgency: mode === 1 ? MessageTray.Urgency.LOW : MessageTray.Urgency.NORMAL,
             });
             const activate = this._opener(mail.url);
             if (activate)
@@ -161,21 +192,24 @@ class Indicator extends PanelMenu.Button {
         return app ? () => app.launch([], global.create_app_launch_context(0, -1)) : null;
     }
 
-    _render(results) {
-        const total = results.reduce((sum, r) => sum + (r.count ?? 0), 0);
-        const failed = results.some(r => r.error);
-        this._count.text = badge(total, failed);
+    _updateCount() {
+        const total = this._results.reduce((sum, r) => sum + (r.count ?? 0), 0);
+        const failed = this._results.some(r => r.error);
+        this._count.text = badge(this._settings.get_boolean('show-count') ? total : 0, failed);
+    }
+
+    _render() {
         this._accounts.removeAll();
 
-        for (const {address, count, messages, inbox, error} of results) {
+        for (const {address, count, messages, inbox, error} of this._results) {
             const header = error ? `${address}　取得できません` : `${address}　未読 ${count}`;
             this._accounts.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(header));
             if (error)
                 this._item(error, () => this._openAccounts());
-            for (const mail of messages?.slice(0, PER_ACCOUNT) ?? []) {
+            for (const mail of messages ?? []) {
                 this._item(`${when(mail.date)}　${mail.from}\n${mail.subject || '(件名なし)'}`,
                     this._opener(mail.url));
-                const code = findCode(mail.subject, mail.summary);
+                const {code} = mail;
                 if (code) {
                     this._item(`認証コード ${code} をコピー`, () =>
                         St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, code));
@@ -186,11 +220,11 @@ class Indicator extends PanelMenu.Button {
                 this._item(inbox ? '受信トレイを開く' : 'メールアプリを開く', openInbox);
         }
 
-        if (!results.length)
+        if (!this._results.length)
             this._item('メールのアカウントがありません', null);
     }
 
-    _item(label, activate, menu = this._accounts) {
+    _item(label, activate) {
         const item = new PopupMenu.PopupMenuItem(label);
         item.label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         item.label.style = 'max-width: 28em;';
@@ -198,11 +232,32 @@ class Indicator extends PanelMenu.Button {
             item.connect('activate', activate);
         else
             item.setSensitive(false);
-        menu.addMenuItem(item);
+        this._accounts.addMenuItem(item);
     }
 
-    _openAccounts() {
-        Gio.Subprocess.new(['gnome-control-center', 'online-accounts'], Gio.SubprocessFlags.NONE);
+    async _openAccounts() {
+        this._accountItem.label.text = 'アカウントを追加・管理';
+        try {
+            // Switch panels even if Settings is already running.
+            const panel = new GLib.Variant('(sav)', ['online-accounts', []]);
+            await Gio.DBus.session.call('org.gnome.Settings', '/org/gnome/Settings',
+                'org.gtk.Actions', 'Activate', new GLib.Variant('(sava{sv})', ['launch-panel', [panel], {}]),
+                null, Gio.DBusCallFlags.NONE, -1, this._cancellable);
+        } catch (error) {
+            if (this._cancellable.is_cancelled())
+                return;
+            try {
+                const app = Shell.AppSystem.get_default().lookup_app('gnome-online-accounts-panel.desktop');
+                if (app) {
+                    app.activate();
+                    return;
+                }
+            } catch (launchError) {
+                logError(launchError, 'topbar-mail');
+            }
+            this._accountItem.label.text = 'アカウント設定を開けません（再試行）';
+            logError(error, 'topbar-mail');
+        }
     }
 
     destroy() {
@@ -216,7 +271,7 @@ class Indicator extends PanelMenu.Button {
 
 export default class TopbarMail extends Extension {
     enable() {
-        this._indicator = new Indicator();
+        this._indicator = new Indicator(this);
         Main.panel.addToStatusArea(this.uuid, this._indicator);
     }
 

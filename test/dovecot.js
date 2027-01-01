@@ -20,7 +20,6 @@ if (ARGV[0] === 'passwords') {
 }
 
 const {MailClient} = await import(`file://${env('EXTENSION')}/accounts.js`);
-const {findCode} = await import(`file://${env('EXTENSION')}/code.js`);
 const client = new MailClient();
 const cancellable = new Gio.Cancellable();
 let failures = 0;
@@ -40,7 +39,7 @@ async function check(name) {
         return {error: error.message};
     }
 }
-const list = ({messages}) => messages?.map(m => [m.subject, findCode(m.subject, m.summary)]);
+const list = ({messages}) => messages?.map(m => [m.subject, m.code]);
 const want = [['empty "quoted" {5}', null], ['HTML のメール', '770246'], ['日本語の件名', '482913'],
     ['long body', '135790'], ['', null]];
 

@@ -1,0 +1,23 @@
+<schemalist>
+  <schema id="org.gnome.shell.extensions.topbar-mail" path="/org/gnome/shell/extensions/topbar-mail/">
+    <key name="notification-mode" type="u">
+      <range min="0" max="2"/>
+      <default>0</default>
+      <summary>0: panel only, 1: notification list, 2: banners</summary>
+    </key>
+    <key name="notification-detail" type="u">
+      <range min="0" max="2"/>
+      <default>0</default>
+      <summary>0: private, 1: sender, 2: sender, account and subject</summary>
+    </key>
+    <key name="show-count" type="b">
+      <default>true</default>
+      <summary>Show unread count on the panel</summary>
+    </key>
+    <key name="interval-minutes" type="i">
+      <range min="1" max="60"/>
+      <default>1</default>
+      <summary>Minutes between automatic checks</summary>
+    </key>
+  </schema>
+</schemalist>

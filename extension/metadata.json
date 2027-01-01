@@ -1,6 +1,7 @@
 {
   "uuid": "topbar-mail@hjosugi.github.io",
   "name": "Topbar Mail",
+  "settings-schema": "org.gnome.shell.extensions.topbar-mail",
   "description": "GNOME Online Accounts の Gmail、Microsoft 365、IMAP の未読を上部バーで確認する",
   "shell-version": ["48", "49", "50", "51"],
   "url": "https://github.com/hjosugi/topbar-mail"

@@ -1,6 +1,7 @@
 // A read-only IMAP check of the inbox. No GNOME imports, so node can test it.
 // The transport gives readLine(), readBytes(size), write(text) and startTls().
 import {decodeWords, parseHeaders, senderName, snippet} from './mime.js';
+import {findCode} from './code.js';
 
 const MAX_LITERAL = 1 << 20;
 const ITEMS = 'UID INTERNALDATE ' +
@@ -81,12 +82,29 @@ export async function checkInbox(io, {user, password, starttls}, {limit, cache})
     const inbox = await command('EXAMINE INBOX');
     const validity = inbox.map(r => r.line.match(/\[UIDVALIDITY (\d+)\]/i)?.[1]).find(Boolean) ?? '0';
     const found = await command('UID SEARCH UNSEEN UNDELETED');
-    const uids = found
-        .flatMap(r => r.line.match(/^\* SEARCH([ \d]*)/i)?.[1].split(' ').filter(Boolean) ?? [])
-        .map(Number)
-        .sort((a, b) => b - a);
-
-    const newest = uids.slice(0, limit);
+    // SEARCH can return thousands of UIDs, in any order. Keep only the top
+    // few in descending order, without splitting or sorting the entire line.
+    let count = 0;
+    const newest = [];
+    for (const {line} of found) {
+        if (!/^\* SEARCH /i.test(line))
+            continue;
+        const numbers = / +(\d+)/gy;
+        numbers.lastIndex = '* SEARCH'.length;
+        let match;
+        while ((match = numbers.exec(line))) {
+            count++;
+            const uid = Number(match[1]);
+            let i = newest.length;
+            while (i > 0 && newest[i - 1] < uid)
+                i--;
+            if (i < limit) {
+                newest.splice(i, 0, uid);
+                if (newest.length > limit)
+                    newest.pop();
+            }
+        }
+    }
     const key = uid => `${validity}:${uid}`;
     const wanted = newest.filter(uid => !cache.has(key(uid)));
     if (wanted.length) {
@@ -95,13 +113,14 @@ export async function checkInbox(io, {user, password, starttls}, {limit, cache})
             if (!wanted.includes(uid))
                 continue;
             const headers = parseHeaders(new TextDecoder().decode(section(reply, 'HEADER')));
+            const subject = decodeWords(headers.subject ?? '').trim();
             cache.set(key(uid), {
                 id: key(uid),
                 order: uid,
                 from: senderName(headers.from),
-                subject: decodeWords(headers.subject ?? '').trim(),
+                subject,
                 date: isoDate(reply.line.match(/INTERNALDATE "([^"]+)"/i)?.[1]),
-                summary: snippet(headers, section(reply, 'TEXT')),
+                code: findCode(subject, snippet(headers, section(reply, 'TEXT'))),
                 url: null,
             });
         }
@@ -113,5 +132,5 @@ export async function checkInbox(io, {user, password, starttls}, {limit, cache})
         if (!keep.has(id))
             cache.delete(id);
     }
-    return {count: uids.length, messages: newest.map(uid => cache.get(key(uid))).filter(Boolean)};
+    return {count, messages: newest.map(uid => cache.get(key(uid))).filter(Boolean)};
 }

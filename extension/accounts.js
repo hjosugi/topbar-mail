@@ -143,7 +143,7 @@ export class MailClient {
     async accounts(cancellable) {
         const [objects] = await goaCall(GOA_PATH, 'org.freedesktop.DBus.ObjectManager',
             'GetManagedObjects', null, cancellable);
-        return Object.entries(objects).flatMap(([path, interfaces]) => {
+        const accounts = Object.entries(objects).flatMap(([path, interfaces]) => {
             const account = interfaces[`${GOA}.Account`];
             const mail = interfaces[`${GOA}.Mail`];
             const provider = account?.ProviderType;
@@ -155,6 +155,12 @@ export class MailClient {
             const inbox = {google: inboxUrl(address), ms_graph: webInbox(address), imap_smtp: null}[provider];
             return [{path, provider, address, inbox, mail}];
         });
+        const active = new Set(accounts.filter(a => a.provider === 'imap_smtp').map(a => a.path));
+        for (const path of this._imapCache.keys()) {
+            if (!active.has(path))
+                this._imapCache.delete(path);
+        }
+        return accounts;
     }
 
     // Resolves to {count, messages}, newest first.

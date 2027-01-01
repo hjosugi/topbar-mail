@@ -19,7 +19,7 @@ async function main() {
     for (const account of accounts) {
         try {
             const {count, messages} = await client.check(account, cancellable);
-            const codes = messages.filter(m => findCode(m.subject, m.summary)).length;
+            const codes = messages.filter(m => m.code === undefined ? findCode(m.subject, m.summary) : m.code).length;
             print(`OK  ${account.provider}  ${account.address}  未読 ${count}、取得 ${messages.length}、認証コードあり ${codes}`);
         } catch (error) {
             print(`NG  ${account.provider}  ${account.address}  ${error.message}`);

@@ -11,6 +11,7 @@ const GOA_PATH = '/org/gnome/OnlineAccounts';
 const variant = value => new GLib.Variant(typeof value === 'boolean' ? 'b' : 's', value);
 const account = (address, type = 'google', disabled = false) => ({
     [`${GOA}.Account`]: {
+        ProviderIcon: variant('mail-unread-symbolic'), ProviderName: variant(type),
         ProviderType: variant(type), MailDisabled: variant(disabled), PresentationIdentity: variant(address),
     },
 });
